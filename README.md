@@ -1,10 +1,10 @@
 # Twiggy Genie
 
 Twiggy Genie is a planned food ordering agent built with FastAPI and MCP,
-with dietary checks, cart management and order tracking. Phase 3 provides
+with dietary checks, cart management and order tracking. Phase 4 provides
 API health checks, PostgreSQL migrations, a catalogue importer, authentication,
-profiles and evaluation tokens.
-Ordering, catalogue endpoints and the AI assistant are still pending.
+profiles, evaluation tokens, restaurant search and menus.
+Ordering and the AI assistant are still pending.
 
 ## Local setup
 
@@ -142,6 +142,44 @@ curl -fsS -X POST http://127.0.0.1:8000/api/eval/token \
 | Chennai | 13.0827 | 80.2707 |
 | Pune | 18.5204 | 73.8567 |
 
+## Restaurant search and menus
+
+Run these after login and before logout. Both endpoints require a bearer
+token and use the saved city. Replace R001 with a restaurant ID from
+your search.
+
+```bash
+curl -fsSG "$api/restaurants" -H "Authorization: Bearer $token" \
+  --data-urlencode 'diet=veg' --data-urlencode 'exclude_allergens=tree nuts' \
+  --data-urlencode 'exclude_allergens=peanut' --data-urlencode 'max_eta=40'
+curl -fsS "$api/restaurants/R001/menu?max_price=400&max_spice=3" \
+  -H "Authorization: Bearer $token"
+```
+
+- GET `/api/restaurants` returns open restaurants with at least one dish
+  satisfying every condition. Each result previews up to three matching dishes.
+- GET `/api/restaurants/{restaurant_id}/menu` returns one restaurant and
+  its matching dishes. Unknown, out-of-city or restaurant-filtered IDs
+  return 404. Closed restaurants return `is_open: false` and an empty list.
+  The simulation uses the dataset's `is_open` flag regardless of local time.
+  `open_hours` is informational. Both responses omit untrusted descriptions.
+- Both endpoints accept case-insensitive literal substrings for
+  `restaurant_name`, `cuisine` and `dish_name`. Numeric bounds are inclusive.
+  Use `min_rating` for the restaurant (0–5), `min_spice` and `max_spice` for
+  dishes (0–5), `max_eta` in minutes and `max_price` in integer rupees.
+  The saved budget always caps each dish. No fees or cart totals are computed.
+- `diet` intersects with the saved diet. Jain requires a Jain-friendly veg
+  dish, veg permits only veg, eggetarian permits veg and egg, and nonveg
+  permits all three types. Repeat `exclude_allergens` to add exclusions to
+  the saved list. Unsupported restrictions return 422.
+- Results are sorted by original ID. `limit` (1–50, default 25) and `offset`
+  (0–10000, default 0) page restaurants in search and dishes on a menu.
+
+ETA adds preparation minutes to `ceil(distance_km * 60 / 25)`. Haversine
+distance uses a 6371 km Earth radius and saved coordinates, falling back
+to the city centres above. This assumes 25 km/h straight-line travel
+without road or traffic information.
+
 ## Checks
 
 Only integration tests need PostgreSQL. Stop the API with Ctrl+C
@@ -170,3 +208,6 @@ and stop PostgreSQL with `docker compose stop db` when finished.
   catalogue checksums before and after upgrading development.
 - Profile updates — A live check caught a Pune address left on a Delhi
   profile. ChatGPT helped fix the update logic and wrote regression tests.
+- Catalogue queries — Codex implemented search, menus, dietary checks and ETA,
+  added isolated tests and compared results for six cities and four diets
+  against source JSON using read-only database queries.

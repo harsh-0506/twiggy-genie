@@ -5,12 +5,14 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, text
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import Connection, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.core.config import Settings
 from app.core.database import create_engine
+from app.main import app, lifespan
 
 
 def migrate(connection: Connection):
@@ -42,3 +44,21 @@ async def isolated_engine(
                 await connection.execute(DropSchema(schema, cascade=True))
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+async def client(isolated_engine):
+    async with isolated_engine.connect() as scratch:
+        schema = await scratch.scalar(select(func.current_schema()))
+    async with (
+        lifespan(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        async with app.state.engine.connect() as connection:
+            assert await connection.scalar(select(func.current_schema())) == schema
+        yield client

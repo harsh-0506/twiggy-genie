@@ -2,12 +2,13 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth
+from app.catalogue import CatalogueFilters, RestaurantResult, catalogue
 from app.core.database import get_session
 from app.models import AuthToken, User
 from app.schemas import Account, Evaluation, Login, ProfilePatch, Signup, TokenResponse
@@ -100,3 +101,26 @@ async def patch_me(data: ProfilePatch, user: CurrentUser, session: Session) -> A
     auth.update_profile(user, data)
     await session.commit()
     return Account.model_validate(user)
+
+
+Filters = Annotated[CatalogueFilters, Query()]
+
+
+@router.get("/restaurants")
+async def restaurants(
+    session: Session, user: CurrentUser, filters: Filters
+) -> list[RestaurantResult]:
+    return await catalogue(session, user.profile, filters)
+
+
+@router.get("/restaurants/{restaurant_id}/menu")
+async def menu(
+    restaurant_id: Annotated[str, Path(max_length=120, pattern=r"^[^\x00]+$")],
+    session: Session,
+    user: CurrentUser,
+    filters: Filters,
+) -> RestaurantResult:
+    results = await catalogue(session, user.profile, filters, restaurant_id)
+    if not results:
+        raise HTTPException(404, "Restaurant not found")
+    return results[0]

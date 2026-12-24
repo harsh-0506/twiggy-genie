@@ -4,11 +4,10 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
-from app.main import app, lifespan
+from app.main import app
 from app.models import AuthToken, User
 from app.schemas import CITY_CENTRES, Evaluation, Profile
 
@@ -71,24 +70,6 @@ def test_allergens():
         "gluten",
         "shellfish",
     ]
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
-@pytest.fixture
-async def client(isolated_engine):
-    async with isolated_engine.connect() as scratch:
-        schema = await scratch.scalar(select(func.current_schema()))
-    async with (
-        lifespan(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        async with app.state.engine.connect() as connection:
-            assert await connection.scalar(select(func.current_schema())) == schema
-        yield client
 
 
 @pytest.fixture
