@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "twiggy-genie"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi==0.168.4",
+    "sqlalchemy[asyncio]==2.0.59",
+    "psycopg[binary]==3.3.11",
+    "pydantic-settings==2.16.4",
+    "uvicorn==0.58.0",
+]
+
+[project.optional-dependencies]
+dev = ["anyio==4.16.0", "pytest==9.2.0", "httpx==0.28.1", "ruff==0.17.8"]
+
+[tool.pytest.ini_options]
+markers = ["integration: requires the local PostgreSQL service"]
+
+[tool.ruff]
+src = ["."]
