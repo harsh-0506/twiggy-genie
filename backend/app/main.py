@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.commerce import CommerceError
 from app.core.config import Settings
 from app.core.database import check_database, create_engine
+from app.mcp_http import MCPRoute, create_manager
 from app.orders import OrderSimulator
 from app.routes import router
 
@@ -29,7 +30,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         simulator.run(app.state.session_factory, app.state.settings.order_poll_seconds)
     )
     try:
-        yield
+        app.state.mcp_manager = create_manager(app.state.settings)
+        async with app.state.mcp_manager.run():
+            yield
     finally:
         worker.cancel()
         with suppress(asyncio.CancelledError):
@@ -39,6 +42,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Twiggy Genie", version="0.1.0", lifespan=lifespan)
 app.include_router(router)
+app.add_route("/mcp", MCPRoute(), methods=["GET", "POST", "DELETE"])
 
 
 @app.get("/health")

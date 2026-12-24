@@ -11,6 +11,8 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "email-validator==2.4.0",
     "fastapi==0.168.4",
+    "jsonschema==4.26.0",
+    "mcp==1.30.0",
     "sqlalchemy[asyncio]==2.0.59",
     "psycopg[binary]==3.3.11",
     "pydantic==2.14.4",

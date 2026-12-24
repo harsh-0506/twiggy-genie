@@ -18,3 +18,10 @@ class Settings(BaseSettings):
     eval_requests_per_minute: int = Field(default=120, ge=1)
     order_step_seconds: int = Field(default=30, ge=1, le=86400)
     order_poll_seconds: int = Field(default=1, ge=1, le=3600)
+    mcp_allowed_hosts: list[str] = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    mcp_allowed_origins: list[str] = [
+        "http://localhost:6274",
+        "http://127.0.0.1:6274",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
