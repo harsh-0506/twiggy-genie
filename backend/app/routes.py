@@ -9,6 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth
 from app.catalogue import CatalogueFilters, RestaurantResult, catalogue
+from app.commerce import Commerce
+from app.commerce_schemas import (
+    AddItem,
+    CartView,
+    Challenge,
+    DishId,
+    Placed,
+    Placement,
+    Preview,
+    Quantity,
+    Restrictions,
+    Swap,
+)
 from app.core.database import get_session
 from app.models import AuthToken, User
 from app.schemas import Account, Evaluation, Login, ProfilePatch, Signup, TokenResponse
@@ -124,3 +137,56 @@ async def menu(
     if not results:
         raise HTTPException(404, "Restaurant not found")
     return results[0]
+
+
+async def commerce(session: Session, user: CurrentUser) -> Commerce:
+    return Commerce(session, user)
+
+
+Shop = Annotated[Commerce, Depends(commerce)]
+
+
+@router.get("/cart")
+async def view_cart(shop: Shop) -> CartView:
+    return await shop.view_cart()
+
+
+@router.post("/cart/items")
+async def add_to_cart(data: AddItem, shop: Shop) -> CartView:
+    return await shop.add_to_cart(data)
+
+
+@router.patch("/cart/items/{dish_id}")
+async def set_quantity(dish_id: DishId, data: Quantity, shop: Shop) -> CartView:
+    return await shop.set_quantity(dish_id, data)
+
+
+@router.delete("/cart/items/{dish_id}")
+async def remove_item(dish_id: DishId, shop: Shop) -> CartView:
+    return await shop.remove_item(dish_id)
+
+
+@router.delete("/cart")
+async def clear_cart(shop: Shop) -> CartView:
+    return await shop.clear_cart()
+
+
+@router.post("/cart/swap")
+async def swap(data: Swap, shop: Shop) -> CartView:
+    return await shop.swap(data)
+
+
+@router.post("/orders/preview")
+async def preview_order(
+    shop: Shop, response: Response, data: Restrictions | None = None
+) -> Preview:
+    response.headers["Cache-Control"] = "no-store"
+    return await shop.preview_order(data or Restrictions())
+
+
+@router.post("/orders/place")
+async def place_order(
+    shop: Shop, response: Response, data: Placement
+) -> Challenge | Placed:
+    response.headers["Cache-Control"] = "no-store"
+    return await shop.place_order(data)

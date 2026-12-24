@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.commerce import CommerceError
 from app.core.config import Settings
 from app.core.database import check_database, create_engine
 from app.routes import router
@@ -58,3 +59,8 @@ async def invalid_request(
 @app.exception_handler(SQLAlchemyError)
 async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
+
+
+@app.exception_handler(CommerceError)
+async def commerce_error(request: Request, exc: CommerceError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": exc.detail})

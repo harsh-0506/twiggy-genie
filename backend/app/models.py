@@ -3,8 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, func
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -115,3 +122,48 @@ class AuthToken(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Cart(Base):
+    __tablename__ = "carts"
+    __table_args__ = (
+        CheckConstraint("revision >= 0", name="cart_revision"),
+        CheckConstraint("jsonb_typeof(quantities) = 'object'", name="cart_quantities"),
+        CheckConstraint("max_total IS NULL OR max_total > 0", name="cart_limit"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    revision: Mapped[int]
+    restaurant_id: Mapped[str | None]
+    quantities: Mapped[dict[str, int]] = mapped_column(JSONB)
+    diet: Mapped[str | None]
+    exclusions: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    max_total: Mapped[int | None]
+
+
+class Confirmation(Base):
+    __tablename__ = "confirmations"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("carts.user_id"), primary_key=True)
+    revision: Mapped[int]
+    digest: Mapped[bytes] = mapped_column(unique=True)
+    fingerprint: Mapped[bytes]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    challenge_digest: Mapped[bytes | None]
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("user_id", "revision", name="one_order_per_cart_revision"),
+        CheckConstraint("status = 'PLACED'", name="order_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int]
+    status: Mapped[str]
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    placed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -1,10 +1,10 @@
 # Twiggy Genie
 
 Twiggy Genie is a planned food ordering agent built with FastAPI and MCP,
-with dietary checks, cart management and order tracking. Phase 4 provides
+with dietary checks, cart management and order tracking. Phase 5 provides
 API health checks, PostgreSQL migrations, a catalogue importer, authentication,
-profiles, evaluation tokens, restaurant search and menus.
-Ordering and the AI assistant are still pending.
+profiles, evaluation tokens, search, menus, carts and simulated orders through
+PLACED. Tracking, cancellation and the AI assistant are still pending.
 
 ## Local setup
 
@@ -24,6 +24,9 @@ database password.
 ```bash
 docker compose config --quiet
 docker compose up -d --wait db
+.venv/bin/alembic upgrade head
+.venv/bin/alembic current --check-heads
+.venv/bin/alembic check
 .venv/bin/alembic upgrade head
 .venv/bin/python -m uvicorn app.main:app --reload
 ```
@@ -85,7 +88,7 @@ are trimmed and lowercased. Duplicate signup returns 409.
 ```bash
 api=http://127.0.0.1:8000/api
 curl -fsS "$api/auth/signup" -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.org","password":"<local-password>","profile":{"city":"Pune","address":"Demo address","latitude":18.52,"longitude":73.86,"diet":"jain","allergens":[],"budget":600}}'
+  -d '{"email":"user@example.org","password":"<local-password>","profile":{"city":"Bengaluru","address":"Demo address","latitude":12.9716,"longitude":77.5946,"diet":"veg","allergens":[],"budget":600}}'
 
 token=$(curl -fsS "$api/auth/login" -H 'Content-Type: application/json' \
   -d '{"email":"user@example.org","password":"<local-password>"}' |
@@ -167,7 +170,7 @@ curl -fsS "$api/restaurants/R001/menu?max_price=400&max_spice=3" \
   `restaurant_name`, `cuisine` and `dish_name`. Numeric bounds are inclusive.
   Use `min_rating` for the restaurant (0–5), `min_spice` and `max_spice` for
   dishes (0–5), `max_eta` in minutes and `max_price` in integer rupees.
-  The saved budget always caps each dish. No fees or cart totals are computed.
+  The saved budget always caps each dish. Search evaluates individual dishes. Cart operations also check the total.
 - `diet` intersects with the saved diet. Jain requires a Jain-friendly veg
   dish, veg permits only veg, eggetarian permits veg and egg, and nonveg
   permits all three types. Repeat `exclude_allergens` to add exclusions to
@@ -180,6 +183,85 @@ distance uses a 6371 km Earth radius and saved coordinates, falling back
 to the city centres above. This assumes 25 km/h straight-line travel
 without road or traffic information.
 
+## Cart and simulated orders
+
+Run `.venv/bin/alembic upgrade head` before using these routes. Revision
+`19a2de0c0e63` adds carts, confirmations and orders. All routes below
+require the same bearer token as search. Successful calls return HTTP 200.
+
+| Method and path | JSON body | Effect |
+|---|---|---|
+| GET /api/cart | None | Current prices, quantities, totals and any blocking issue |
+| POST /api/cart/items | `{"dish_id":"D0001","quantity":1}` | Add units |
+| PATCH /api/cart/items/D0001 | `{"quantity":2}` | Set absolute quantity |
+| DELETE /api/cart/items/D0001 | None | Remove the whole line |
+| DELETE /api/cart | None | Clear items, restaurant and order restrictions |
+| POST /api/cart/swap | `{"remove_dish_id":"D0001","dish_id":"D0003","quantity":1}` | Remove the old line and add units atomically |
+| POST /api/orders/preview | Optional, e.g. `{"max_total":500}` | Issue a five-minute confirmation |
+| POST /api/orders/place | `{"confirmation_id":"<preview-id>"}` | Place or request a second confirmation |
+| POST /api/orders/place | `{"confirmation_id":"<preview-id>","challenge_id":"<challenge-id>"}` | Complete a high-value placement |
+
+Each user has one persistent cart. Quantities are strict integers from 1 to
+20 per dish, including accumulated units. Removing the last line retains
+the restaurant and restrictions until clear or successful placement.
+A swap adds to any existing replacement quantity. Failed edits preserve
+the cart. Removal and clearing work even if checkout is blocked.
+
+Add, set, swap and preview accept optional `diet`, `exclude_allergens`
+and `max_total` (positive integer INR). Successful requests can only tighten
+these order restrictions. The current profile always applies. The full
+total is the sum of server prices times quantities, without fees. The lower
+of the profile budget and order cap applies.
+
+The cart response includes `revision`, `restaurant_id`, `restaurant_name`,
+`items`, `total`, `limit`, `diet`, `excluded_allergens`,
+`requires_extra_confirmation` and `issue`. Each line includes the original
+`dish_id`, name, quantity, unit_price, line_total, veg_type, jain_friendly,
+allergens and prep_minutes. A missing dish has no current price and makes
+the total null. Preview adds `destination`, `eta_minutes`, `confirmation_id`
+and `expires_at`. ETA uses the longest preparation time plus one trip.
+Regular accounts need a nonblank address. Evaluation users can use only
+their city, with city-centre coordinates as the fallback.
+
+For example, after login with the Bengaluru account above, before logout:
+
+```bash
+curl -fsS "$api/cart/items" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' \
+  -d '{"dish_id":"D0001","quantity":1,"diet":"veg","exclude_allergens":["peanut"],"max_total":500}'
+preview=$(curl -fsS -X POST "$api/orders/preview" -H "Authorization: Bearer $token")
+printf '%s' "$preview" | .venv/bin/python -c 'import json,sys; p=json.load(sys.stdin); del p["confirmation_id"]; print(json.dumps(p,indent=2))'
+```
+
+Review the preview. Only after approval, submit its confirmation:
+
+```bash
+printf '%s' "$preview" | .venv/bin/python -c 'import json,sys; print(json.dumps({"confirmation_id":json.load(sys.stdin)["confirmation_id"]}))' |
+  curl -fsS "$api/orders/place" -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' --data-binary @-
+unset preview
+```
+
+At or below INR 2,000 the response contains `status: PLACED`, `order_id`
+and the immutable `order` snapshot. Above INR 2,000 the first valid request
+returns `status: SECOND_CONFIRMATION_REQUIRED`, `challenge_id`, `total` and
+`expires_at` without placing anything. Wait for separate approval before
+sending both IDs. They share the original expiry. Keep both IDs private.
+Repeated first requests cannot place an order. Only the latest preview is
+valid. Any cart edit invalidates it, even if undone. Placement rechecks
+the current profile, catalogue and totals. A changed quote needs a new
+preview. Placement consumes confirmation and clears the cart atomically.
+The API enforces separate requests but cannot verify human consent.
+There is no payment, dispatch or status progression.
+
+Missing authentication returns 401. Invalid fields return 422 with the
+existing validation error types. Business conflicts return 409 with
+`detail.code` and `detail.message` (e.g. `mixed_restaurants`, `restricted`,
+`closed`, `empty_cart`, `address_required`, `invalid_confirmation`,
+`expired_confirmation`, `changed_order` or `challenge_required`).
+An `over_budget` error includes `proposed_total`, `limit` and
+`requires_extra_confirmation`. Confirmation cannot bypass a restriction.
+
 ## Checks
 
 Only integration tests need PostgreSQL. Stop the API with Ctrl+C
@@ -189,6 +271,7 @@ and stop PostgreSQL with `docker compose stop db` when finished.
 .venv/bin/python -m pip check
 .venv/bin/python -m ruff check backend
 .venv/bin/python -m ruff format --check backend
+.venv/bin/python -m pytest backend/tests/test_commerce.py -q
 .venv/bin/python -m pytest backend -m 'not integration'
 .venv/bin/python -m pytest backend -m integration
 ```
@@ -211,3 +294,6 @@ and stop PostgreSQL with `docker compose stop db` when finished.
 - Catalogue queries — Codex implemented search, menus, dietary checks and ETA,
   added isolated tests and compared results for six cities and four diets
   against source JSON using read-only database queries.
+- Commerce — Codex implemented persistent carts and confirmation checks,
+  tested migration reversal and checkout races in disposable schemas,
+  and verified the Bengaluru checkpoints against an isolated source import.
