@@ -24,11 +24,15 @@ def local_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def client() -> AsyncIterator[AsyncClient]:
-    async with (
-        lifespan(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        yield client
+    # The connectivity check uses the configured database and must stay read-only.
+    with patch("app.main.OrderSimulator.run"):
+        async with (
+            lifespan(app),
+            AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            yield client
 
 
 @pytest.mark.usefixtures("local_settings")

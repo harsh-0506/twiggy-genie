@@ -1,6 +1,7 @@
+import asyncio
 from collections import deque
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.commerce import CommerceError
 from app.core.config import Settings
 from app.core.database import check_database, create_engine
+from app.orders import OrderSimulator
 from app.routes import router
 
 
@@ -21,9 +23,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(app.state.settings)
     app.state.engine = engine
     app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    simulator = OrderSimulator(app.state.settings.order_step_seconds)
+    app.state.order_simulator = simulator
+    worker = asyncio.create_task(
+        simulator.run(app.state.session_factory, app.state.settings.order_poll_seconds)
+    )
     try:
         yield
     finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
         await engine.dispose()
 
 

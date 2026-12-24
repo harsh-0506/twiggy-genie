@@ -16,3 +16,5 @@ class Settings(BaseSettings):
     postgres_port: int = 5432
     token_ttl_minutes: int = Field(default=1440, ge=1, le=525600)
     eval_requests_per_minute: int = Field(default=120, ge=1)
+    order_step_seconds: int = Field(default=30, ge=1, le=86400)
+    order_poll_seconds: int = Field(default=1, ge=1, le=3600)

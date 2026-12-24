@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -360,6 +360,8 @@ class Commerce:
                 user_id=self.user_id,
                 revision=cart.revision,
                 status="PLACED",
+                # Start the cancellation window at insertion, after any checkout lock wait.
+                placed_at=func.clock_timestamp(),
                 snapshot=quote.model_dump(mode="json"),
             )
             self.session.add(order)

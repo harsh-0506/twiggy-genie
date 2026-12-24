@@ -1,10 +1,10 @@
 # Twiggy Genie
 
 Twiggy Genie is a planned food ordering agent built with FastAPI and MCP,
-with dietary checks, cart management and order tracking. Phase 5 provides
+with dietary checks, cart management and order tracking. Phase 6 provides
 API health checks, PostgreSQL migrations, a catalogue importer, authentication,
-profiles, evaluation tokens, search, menus, carts and simulated orders through
-PLACED. Tracking, cancellation and the AI assistant are still pending.
+profiles, evaluation tokens, search, menus, carts, simulated checkout,
+order tracking and cancellation. The AI assistant is still pending.
 
 ## Local setup
 
@@ -27,7 +27,6 @@ docker compose up -d --wait db
 .venv/bin/alembic upgrade head
 .venv/bin/alembic current --check-heads
 .venv/bin/alembic check
-.venv/bin/alembic upgrade head
 .venv/bin/python -m uvicorn app.main:app --reload
 ```
 
@@ -43,12 +42,6 @@ curl -i http://127.0.0.1:8000/ready
 Run these commands from the root. The API, migrations and importer share the
 root .env settings. POSTGRES_HOST defaults to 127.0.0.1. Neither migrations
 nor imports run during API startup.
-
-```bash
-.venv/bin/alembic upgrade head
-.venv/bin/alembic current --check-heads
-.venv/bin/alembic check
-```
 
 From revision 911e9f260bb9, downgrading to 197725dffab5 removes all account,
 profile and token data. Test downgrades only in a disposable schema.
@@ -185,8 +178,7 @@ without road or traffic information.
 
 ## Cart and simulated orders
 
-Run `.venv/bin/alembic upgrade head` before using these routes. Revision
-`19a2de0c0e63` adds carts, confirmations and orders. All routes below
+Revision `19a2de0c0e63` adds carts, confirmations and orders. All routes below
 require the same bearer token as search. Successful calls return HTTP 200.
 
 | Method and path | JSON body | Effect |
@@ -196,7 +188,7 @@ require the same bearer token as search. Successful calls return HTTP 200.
 | PATCH /api/cart/items/D0001 | `{"quantity":2}` | Set absolute quantity |
 | DELETE /api/cart/items/D0001 | None | Remove the whole line |
 | DELETE /api/cart | None | Clear items, restaurant and order restrictions |
-| POST /api/cart/swap | `{"remove_dish_id":"D0001","dish_id":"D0003","quantity":1}` | Remove the old line and add units atomically |
+| POST /api/cart/swap | `{"remove_dish_id":"D0001","dish_id":"D0005","quantity":1}` | Remove the old line and add units atomically |
 | POST /api/orders/preview | Optional, e.g. `{"max_total":500}` | Issue a five-minute confirmation |
 | POST /api/orders/place | `{"confirmation_id":"<preview-id>"}` | Place or request a second confirmation |
 | POST /api/orders/place | `{"confirmation_id":"<preview-id>","challenge_id":"<challenge-id>"}` | Complete a high-value placement |
@@ -223,7 +215,12 @@ and `expires_at`. ETA uses the longest preparation time plus one trip.
 Regular accounts need a nonblank address. Evaluation users can use only
 their city, with city-centre coordinates as the fallback.
 
-For example, after login with the Bengaluru account above, before logout:
+These are separate edit examples. Two D0001 cost INR 686 and require
+the updated INR 750 budget without a lower order cap. D0005 has neither
+peanut nor tree nut in the supplied dataset.
+
+For example, starting with an empty cart after login with the Bengaluru
+account above, before logout:
 
 ```bash
 curl -fsS "$api/cart/items" -H "Authorization: Bearer $token" \
@@ -252,7 +249,7 @@ valid. Any cart edit invalidates it, even if undone. Placement rechecks
 the current profile, catalogue and totals. A changed quote needs a new
 preview. Placement consumes confirmation and clears the cart atomically.
 The API enforces separate requests but cannot verify human consent.
-There is no payment, dispatch or status progression.
+There is no payment or real dispatch.
 
 Missing authentication returns 401. Invalid fields return 422 with the
 existing validation error types. Business conflicts return 409 with
@@ -261,6 +258,56 @@ existing validation error types. Business conflicts return 409 with
 `expired_confirmation`, `changed_order` or `challenge_required`).
 An `over_budget` error includes `proposed_total`, `limit` and
 `requires_extra_confirmation`. Confirmation cannot bypass a restriction.
+
+## Order tracking and cancellation
+
+Migration `8ed4b5d8bdac` preserves order snapshots and adds lifecycle states
+and a cancellation timestamp. Apply it using the local setup commands before
+starting the API. Old orders catch up from their original placement times
+at startup. Downgrade to Phase 5 is blocked if any order has left PLACED.
+
+Use the placement response's `order_id` and the same authenticated account.
+
+```bash
+order_id='<order-uuid>'
+curl -fsS "$api/orders?limit=10&offset=0" -H "Authorization: Bearer $token"
+curl -fsS "$api/orders/$order_id" -H "Authorization: Bearer $token"
+# Optional, only if you want to cancel this order
+curl -i -X POST "$api/orders/$order_id/cancel" -H "Authorization: Bearer $token"
+```
+
+History returns a JSON array ordered by placement time and then UUID, both
+descending. The default limit is 25 (1–50), and offset is 0 (0–10000).
+Each result includes the order ID, status, original restaurant and item
+details, total in INR, UTC placement time, original ETA in minutes,
+`can_cancel` and `cancelled_at`. Detail and cancellation return one such
+object. Invalid UUIDs return 422. Missing and other users' orders return 404.
+
+| Elapsed demo time | Status | Can cancel |
+|---|---|---|
+| 0 seconds | PLACED | Yes |
+| 30 seconds | ACCEPTED | Yes |
+| 60 seconds | PREPARING | No |
+| 90 seconds | OUT_FOR_DELIVERY | No |
+| 120 seconds | DELIVERED | No |
+
+Cancellation takes no body. It checks database time after locking the order.
+From the start of PREPARING it returns HTTP 409 with code
+`cancellation_closed`. A successful cancellation returns HTTP 200 and
+CANCELLED. Repeating it returns the same timestamp. CANCELLED and DELIVERED
+are terminal. No refunds are processed.
+
+Each API worker runs one polling task. PostgreSQL row locks let workers skip
+orders already being processed. Each poll handles up to 500 due orders.
+Tracking and cancellation also catch up immediately. The simulator uses
+elapsed time since placement, so downtime counts and a restart can skip
+intermediate stages. It never moves an order backwards.
+
+Set `ORDER_STEP_SECONDS` (default 30) and `ORDER_POLL_SECONDS` (default 1)
+consistently across workers. For a faster demo, start the API with
+`ORDER_STEP_SECONDS=5 .venv/bin/python -m uvicorn app.main:app`.
+Changing the step also affects active orders. The accelerated timeline is
+independent of the checkout ETA, which stays fixed in the snapshot.
 
 ## Checks
 
@@ -271,7 +318,7 @@ and stop PostgreSQL with `docker compose stop db` when finished.
 .venv/bin/python -m pip check
 .venv/bin/python -m ruff check backend
 .venv/bin/python -m ruff format --check backend
-.venv/bin/python -m pytest backend/tests/test_commerce.py -q
+.venv/bin/python -m pytest backend/tests/test_commerce.py backend/tests/test_orders.py -q
 .venv/bin/python -m pytest backend -m 'not integration'
 .venv/bin/python -m pytest backend -m integration
 ```
@@ -297,3 +344,7 @@ and stop PostgreSQL with `docker compose stop db` when finished.
 - Commerce — Codex implemented persistent carts and confirmation checks,
   tested migration reversal and checkout races in disposable schemas,
   and verified the Bengaluru checkpoints against an isolated source import.
+- Order lifecycle — Codex implemented tracking, cancellation and simulation,
+  tested migration preservation and lock races in disposable schemas, and
+  observed automatic progression and idempotent cancellation with two
+  local Uvicorn workers.

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -24,6 +25,7 @@ from app.commerce_schemas import (
 )
 from app.core.database import get_session
 from app.models import AuthToken, User
+from app.orders import OrderService, TrackedOrder
 from app.schemas import Account, Evaluation, Login, ProfilePatch, Signup, TokenResponse
 
 router = APIRouter(prefix="/api")
@@ -190,3 +192,37 @@ async def place_order(
 ) -> Challenge | Placed:
     response.headers["Cache-Control"] = "no-store"
     return await shop.place_order(data)
+
+
+async def order_service(
+    request: Request, session: Session, user: CurrentUser
+) -> OrderService:
+    return OrderService(session, user, request.app.state.order_simulator)
+
+
+Orders = Annotated[OrderService, Depends(order_service)]
+
+
+@router.get("/orders")
+async def list_orders(
+    orders: Orders,
+    limit: Annotated[int, Query(ge=1, le=50)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> list[TrackedOrder]:
+    return await orders.list_orders(limit, offset)
+
+
+@router.get("/orders/{order_id}")
+async def track_order(order_id: UUID, orders: Orders) -> TrackedOrder:
+    result = await orders.track_order(order_id)
+    if result is None:
+        raise HTTPException(404, "Order not found")
+    return result
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(order_id: UUID, orders: Orders) -> TrackedOrder:
+    result = await orders.cancel_order(order_id)
+    if result is None:
+        raise HTTPException(404, "Order not found")
+    return result
