@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings
 from app.core.database import check_database, create_engine
@@ -12,6 +13,7 @@ from app.core.database import check_database, create_engine
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(Settings())
     app.state.engine = engine
+    app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         yield
     finally:

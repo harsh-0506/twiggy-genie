@@ -1,5 +1,8 @@
+from collections.abc import AsyncIterator
+
+from fastapi import Request
 from sqlalchemy import URL, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from app.core.config import Settings
 
@@ -9,7 +12,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
         "postgresql+psycopg",
         username=settings.postgres_user,
         password=settings.postgres_password.get_secret_value(),
-        host="127.0.0.1",
+        host=settings.postgres_host,
         port=settings.postgres_port,
         database=settings.postgres_db,
     )
@@ -19,3 +22,8 @@ def create_engine(settings: Settings) -> AsyncEngine:
 async def check_database(engine: AsyncEngine) -> None:
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
+
+
+async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
+    async with request.app.state.session_factory() as session:
+        yield session

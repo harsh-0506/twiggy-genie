@@ -7,9 +7,11 @@ name = "twiggy-genie"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic==1.20.1",
     "fastapi==0.168.4",
     "sqlalchemy[asyncio]==2.0.59",
     "psycopg[binary]==3.3.11",
+    "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
     "uvicorn==0.58.0",
 ]
@@ -22,3 +24,6 @@ markers = ["integration: requires the local PostgreSQL service"]
 
 [tool.ruff]
 src = ["."]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
