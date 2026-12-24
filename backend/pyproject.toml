@@ -8,6 +8,8 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "alembic==1.20.1",
+    "argon2-cffi==25.1.0",
+    "email-validator==2.4.0",
     "fastapi==0.168.4",
     "sqlalchemy[asyncio]==2.0.59",
     "psycopg[binary]==3.3.11",

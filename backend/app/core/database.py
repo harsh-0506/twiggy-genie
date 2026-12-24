@@ -16,7 +16,9 @@ def create_engine(settings: Settings) -> AsyncEngine:
         port=settings.postgres_port,
         database=settings.postgres_db,
     )
-    return create_async_engine(url, connect_args={"connect_timeout": 3})
+    return create_async_engine(
+        url, hide_parameters=True, connect_args={"connect_timeout": 3}
+    )
 
 
 async def check_database(engine: AsyncEngine) -> None:

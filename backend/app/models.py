@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -53,3 +56,62 @@ class Dish(Base):
     prep_minutes: Mapped[int]
     rating: Mapped[float]
     restaurant: Mapped[Restaurant] = relationship(back_populates="dishes")
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "(is_evaluation AND email IS NULL AND password_hash IS NULL) OR "
+            "(NOT is_evaluation AND email IS NOT NULL AND password_hash IS NOT NULL "
+            "AND email = lower(btrim(email)))",
+            name="user_credentials",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    email: Mapped[str | None] = mapped_column(unique=True)
+    password_hash: Mapped[str | None]
+    is_evaluation: Mapped[bool] = mapped_column(default=False)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    profile: Mapped[UserProfile] = relationship(back_populates="user")
+
+
+class UserProfile(Base):
+    __tablename__ = "user_profiles"
+    __table_args__ = (
+        CheckConstraint("budget > 0", name="profile_budget"),
+        CheckConstraint(
+            "diet IN ('veg','jain','eggetarian','nonveg')", name="profile_diet"
+        ),
+        CheckConstraint(
+            "(latitude IS NULL) = (longitude IS NULL) AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180",
+            name="profile_coordinates",
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    user: Mapped[User] = relationship(back_populates="profile")
+    address: Mapped[str | None]
+    city: Mapped[str]
+    latitude: Mapped[float | None]
+    longitude: Mapped[float | None]
+    diet: Mapped[str]
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    budget: Mapped[int]
+
+
+class AuthToken(Base):
+    __tablename__ = "auth_tokens"
+
+    digest: Mapped[bytes] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    user: Mapped[User] = relationship()
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,102 @@
+from datetime import UTC, datetime
+from time import monotonic
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import auth
+from app.core.database import get_session
+from app.models import AuthToken, User
+from app.schemas import Account, Evaluation, Login, ProfilePatch, Signup, TokenResponse
+
+router = APIRouter(prefix="/api")
+Session = Annotated[AsyncSession, Depends(get_session)]
+Bearer = Annotated[
+    HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+]
+
+
+async def current_token(session: Session, bearer: Bearer) -> AuthToken:
+    token = await auth.authenticate(session, bearer.credentials) if bearer else None
+    if token is None:
+        raise HTTPException(
+            401, "Invalid authentication", headers={"WWW-Authenticate": "Bearer"}
+        )
+    return token
+
+
+def get_current_user(token: Annotated[AuthToken, Depends(current_token)]) -> User:
+    return token.user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+@router.post("/auth/signup", status_code=201)
+async def signup(data: Signup, session: Session) -> Account:
+    try:
+        async with session.begin():
+            user = await auth.register(session, data)
+    except IntegrityError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise HTTPException(409, "Account already registered") from None
+        raise
+    return Account.model_validate(user)
+
+
+async def grant(
+    session: AsyncSession, user: User, request: Request, response: Response
+) -> TokenResponse:
+    raw = auth.issue_token(session, user, request.app.state.settings.token_ttl_minutes)
+    await session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return TokenResponse(token=raw)
+
+
+@router.post("/auth/login")
+async def login(
+    data: Login, session: Session, request: Request, response: Response
+) -> TokenResponse:
+    user = await auth.verify_login(session, data)
+    if user is None:
+        raise HTTPException(401, "Invalid email or password")
+    return await grant(session, user, request, response)
+
+
+@router.post("/eval/token")
+async def evaluate(
+    data: Evaluation, session: Session, request: Request, response: Response
+) -> TokenResponse:
+    times = request.app.state.evaluation_times
+    now = monotonic()
+    while times and times[0] <= now - 60:
+        times.popleft()
+    if len(times) >= request.app.state.settings.eval_requests_per_minute:
+        raise HTTPException(
+            429, "Evaluation rate limit reached", headers={"Retry-After": "60"}
+        )
+    times.append(now)
+    return await grant(session, auth.evaluation_user(data), request, response)
+
+
+@router.post("/auth/logout", status_code=204)
+async def logout(
+    session: Session, token: Annotated[AuthToken, Depends(current_token)]
+) -> None:
+    token.revoked_at = datetime.now(UTC)
+    await session.commit()
+
+
+@router.get("/me")
+async def me(user: CurrentUser) -> Account:
+    return Account.model_validate(user)
+
+
+@router.patch("/me")
+async def patch_me(data: ProfilePatch, user: CurrentUser, session: Session) -> Account:
+    auth.update_profile(user, data)
+    await session.commit()
+    return Account.model_validate(user)
