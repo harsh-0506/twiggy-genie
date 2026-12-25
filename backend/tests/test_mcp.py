@@ -15,6 +15,7 @@ from sqlalchemy import func, insert, select, update
 
 from app.main import app
 from app.models import AuthToken, Confirmation, Dish, Order, Restaurant, User
+from app.orders import OrderSimulator
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 NAMES = {
@@ -37,11 +38,13 @@ def local_postgres(monkeypatch):
 
 @pytest.fixture
 async def http(isolated_engine, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "demo.onrender.com")
     monkeypatch.setenv("ORDER_STEP_SECONDS", "30")
     monkeypatch.setenv("ORDER_POLL_SECONDS", "1")
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", '["127.0.0.1:*","example.test"]')
     monkeypatch.setenv(
-        "MCP_ALLOWED_ORIGINS", '["http://localhost:6274","https://example.test"]'
+        "MCP_ALLOWED_ORIGINS",
+        '["http://localhost:6274","https://example.test","http://localhost:5173"]',
     )
     restaurant = {
         "name": "Cafe",
@@ -155,6 +158,13 @@ async def call(client, name, **args):
     if INJECTION in result.model_dump_json():
         pytest.fail("Untrusted description leaked", pytrace=False)
     output = result.structuredContent
+    public = json.loads(result.content[0].text)
+    if name == "search_restaurants":
+        assert public == output
+    if name in ("preview_order", "place_order"):
+        for private in ("destination", "confirmation_id", "challenge_id"):
+            if private in result.content[0].text:
+                pytest.fail("Private key leaked into text", pytrace=False)
     for key in ["confirmation_id", "challenge_id"]:
         if key in output and output[key] in str(result.content):
             pytest.fail("Private result duplicated into text", pytrace=False)
@@ -193,6 +203,10 @@ async def test_transport(http, isolated_engine):
     assert "mcp-session-id" not in response.headers
     assert (await post(**auth, Origin="https://untrusted.test")).status_code == 403
     assert (await post(**auth, Host="untrusted.test")).status_code == 421
+    assert (
+        await post(**auth, Host="demo.onrender.com", Origin="http://localhost:5173")
+    ).status_code == 200
+    assert (await post(**auth, Host="demo.onrender.com.invalid")).status_code == 421
     assert (await post(**auth, Origin="http://localhost:6274")).status_code == 200
     assert (
         await post(**auth, Host="example.test", Origin="https://example.test")
@@ -232,6 +246,7 @@ async def test_discovery_and_edits(http):
             await call(client, "search_restaurants", dish_name="rice", max_spice=0)
         )["restaurants"]
         assert [r["id"] for r in rows] == ["open"]
+        assert ("rice", 100) in [(d["id"], d["price"]) for d in rows[0]["dishes"]]
         menu = await call(client, "get_menu", restaurant_id="open")
         assert [d["id"] for d in menu["dishes"]] == ["beans", "rice"]
         assert (await call(client, "get_menu", restaurant_id="closed"))["dishes"] == []
@@ -461,3 +476,27 @@ async def test_second_approval_and_simulator(http, isolated_engine):
         await error(
             client, "cancel_order", "cancellation_closed", order_id=placed["order_id"]
         )
+
+
+@pytest.fixture
+def hosted_ticks(monkeypatch):
+    ticks = asyncio.Queue()
+    original = OrderSimulator.tick
+
+    async def observe(self, sessions):
+        self.idle_seconds = 900
+        active = await original(self, sessions)
+        ticks.put_nowait(active)
+        return active
+
+    monkeypatch.setattr(OrderSimulator, "tick", observe)
+    return ticks
+
+
+async def test_idle_worker_wakes_after_placement(hosted_ticks, http):
+    assert await asyncio.wait_for(hosted_ticks.get(), 5) is False
+    async with sdk(http, await login(http)) as client:
+        await call(client, "add_to_cart", dish_id="rice")
+        preview = await call(client, "preview_order")
+        await call(client, "place_order", confirmation_id=preview["confirmation_id"])
+        assert await asyncio.wait_for(hosted_ticks.get(), 5) is True

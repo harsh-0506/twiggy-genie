@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,16 @@ from app.core.config import Settings
 from app.core.database import create_engine
 from app.main import app, lifespan
 
+# Explicit init values override both process variables and the root dotenv file.
+local_settings = partial(Settings, database_url=None, postgres_host="127.0.0.1")
+
+
+@pytest.fixture(autouse=True)
+def local_database(monkeypatch):
+    for key in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("app.main.Settings", local_settings)
+
 
 def migrate(connection: Connection):
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
@@ -28,7 +39,7 @@ async def isolated_engine(
     schema = f"test_{uuid4().hex}"
     # Every pooled connection must exclude public, even if a table is missing.
     monkeypatch.setenv("PGOPTIONS", f"-c search_path={schema}")
-    engine = create_engine(Settings())
+    engine = create_engine(local_settings())
     try:
         async with engine.begin() as connection:
             await connection.execute(CreateSchema(schema))

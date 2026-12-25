@@ -23,9 +23,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.evaluation_times = deque()
     engine = create_engine(app.state.settings)
     app.state.engine = engine
-    app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
     simulator = OrderSimulator(app.state.settings.order_step_seconds)
     app.state.order_simulator = simulator
+    if app.state.settings.database_url:
+        simulator.idle_seconds = 900
+    app.state.session_factory = async_sessionmaker(
+        engine, expire_on_commit=False, info={"order_wakeup": simulator.wakeup}
+    )
     worker = asyncio.create_task(
         simulator.run(app.state.session_factory, app.state.settings.order_poll_seconds)
     )

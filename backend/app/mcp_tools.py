@@ -158,6 +158,64 @@ def failure(code: str, message: str, **details) -> types.CallToolResult:
     )
 
 
+# Opt in public fields so new private fields stay structured-only by default.
+TEXT_FIELDS = frozenset(
+    [
+        "restaurants",
+        "dishes",
+        "id",
+        "name",
+        "city",
+        "cuisine",
+        "rating",
+        "is_open",
+        "open_hours",
+        "veg_type",
+        "jain_friendly",
+        "allergens",
+        "spice_level",
+        "price",
+        "prep_minutes",
+        "eta_minutes",
+        "revision",
+        "restaurant_id",
+        "restaurant_name",
+        "items",
+        "dish_id",
+        "quantity",
+        "unit_price",
+        "line_total",
+        "total",
+        "limit",
+        "diet",
+        "excluded_allergens",
+        "requires_extra_confirmation",
+        "issue",
+        "code",
+        "message",
+        "expires_at",
+        "status",
+        "order_id",
+        "order",
+        "placed_at",
+        "can_cancel",
+        "cancelled_at",
+    ]
+)
+
+
+def public_result(value):
+    if isinstance(value, dict):
+        return {
+            key: public_result(item)
+            for key, item in value.items()
+            if key in TEXT_FIELDS
+        }
+    if isinstance(value, list):
+        return [public_result(item) for item in value]
+    return value
+
+
 def create_server() -> Server:
     server = Server(
         "Twiggy Genie",
@@ -217,7 +275,7 @@ def create_server() -> Server:
                 content=[
                     types.TextContent(
                         type="text",
-                        text="See structuredContent for the validated result.",
+                        text=json.dumps(public_result(payload), ensure_ascii=False),
                     )
                 ],
             )

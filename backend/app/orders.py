@@ -66,6 +66,8 @@ class OrderSimulator:
     ):
         self.step = timedelta(seconds=step_seconds)
         self.clock = clock
+        self.idle_seconds = 0
+        self.wakeup = asyncio.Event()
 
     def advance(self, order: Order, now: datetime) -> None:
         if order.status in ("DELIVERED", "CANCELLED"):
@@ -74,7 +76,7 @@ class OrderSimulator:
         if elapsed_steps > STAGES.index(order.status):
             order.status = STAGES[min(elapsed_steps, len(STAGES) - 1)]
 
-    async def tick(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    async def tick(self, sessions: async_sessionmaker[AsyncSession]) -> bool:
         async with sessions.begin() as session:
             now = await self.clock(session)
             due = or_(
@@ -93,16 +95,30 @@ class OrderSimulator:
             )
             for order in rows:
                 self.advance(order, now)
+            if not self.idle_seconds:
+                return True
+            return bool(
+                await session.scalar(
+                    select(Order.id).where(Order.status.in_(STAGES[:-1])).limit(1)
+                )
+            )
 
     async def run(
         self, sessions: async_sessionmaker[AsyncSession], poll_seconds: int
     ) -> None:
         while True:
             try:
-                await self.tick(sessions)
+                self.wakeup.clear()
+                active = await self.tick(sessions)
             except SQLAlchemyError, OSError:
                 logger.warning("Order simulation tick failed. Retrying next poll.")
-            await asyncio.sleep(poll_seconds)
+                active = True
+            delay = poll_seconds if active else max(poll_seconds, self.idle_seconds)
+            try:
+                async with asyncio.timeout(delay):
+                    await self.wakeup.wait()
+            except TimeoutError:
+                pass
 
 
 class OrderService:

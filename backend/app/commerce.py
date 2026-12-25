@@ -368,4 +368,8 @@ class Commerce:
             await self.session.delete(confirmation)
             clear(cart)
             await self.session.flush()
-            return Placed(order_id=order.id, order=quote)
+            result = Placed(order_id=order.id, order=quote)
+        # Wake the worker only after the new order is visible to its session.
+        if wakeup := self.session.info.get("order_wakeup"):
+            wakeup.set()
+        return result

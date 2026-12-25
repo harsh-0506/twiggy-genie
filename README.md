@@ -1,7 +1,7 @@
 # Twiggy Genie
 
 Twiggy Genie is a planned food ordering agent built with FastAPI and MCP,
-with dietary checks, cart management and order tracking. Phase 7 provides
+with dietary checks, cart management and order tracking. Phase 8 prepares hosted operation and provides
 API health checks, PostgreSQL migrations, a catalogue importer, authentication,
 profiles, evaluation tokens, search, menus, carts, simulated checkout,
 order tracking, cancellation and eight authenticated MCP tools. The AI
@@ -394,6 +394,12 @@ approved placement returns `status`, `challenge_id`, `expires_at` and
 `place_order` with the original `confirmation_id` and that `challenge_id`.
 Only `status == "PLACED"` confirms success.
 
+Success text is a JSON copy of public fields only. Read the validated
+`structuredContent` for the complete result, including the private
+`confirmation_id` from preview and `challenge_id` when required. Never
+log these fields or the destination. Text-only clients can browse and
+review totals but cannot complete checkout using text alone.
+
 On a tool failure, check `isError` and decode the JSON in `content[0].text`
 for `code`, `message` and any business details. There is no success payload.
 Unknown fields and wrong types are rejected. An invalid bearer returns
@@ -404,7 +410,83 @@ Uvicorn servers with disposable PostgreSQL schemas and synthetic data.
 Run `POSTGRES_HOST=127.0.0.1 .venv/bin/python -m pytest backend/tests/test_mcp.py -q`.
 Inspector is a separate manual check.
 
+## Render and Neon setup from WSL
+
+Use one Python web service and a new Neon PostgreSQL database, both in
+Singapore. Keep local Docker on the existing POSTGRES_* settings. A supplied
+DATABASE_URL takes precedence and must be a complete `postgresql://` URI.
+An empty or invalid value fails closed. Keep percent encoding, TLS and
+channel binding parameters intact. Each worker uses up to three pooled
+connections plus two overflow connections, pre-ping and a 15-second hosted
+connect timeout.
+
+### One-time database setup
+
+1. In Neon select the new branch, database and owner role. Disable connection
+   pooling in Connect to copy the **direct** TLS URI. Confirm the target
+   before pasting. Keep the URI out of shell commands, screenshots and .env.
+2. From the WSL repository root with Python 3.14.4 and the extracted v1
+   files, run the commands below. Paste only at the hidden prompt.
+   Clear the clipboard afterwards.
+
+```bash
+.venv/bin/python -m pip install -e './backend[dev]'
+.venv/bin/python -m app.bootstrap
+```
+
+The process runs Alembic upgrade head, current with head checking and
+schema drift detection, then calls app.seed and verifies counts. Expect
+`8ed4b5d8bdac (head)`, no new upgrade operations, 120 restaurants,
+3,000 dishes and six cities. Migrations commit before the transactional
+import. Correct any failure and rerun against the same target. Only the
+two local catalogue JSON files are imported. No local accounts, tokens
+or orders are transferred. Git ignores data/raw, so a Render checkout
+doesn't include it. Build and startup never migrate or seed.
+
+### Render dashboard
+
+| Setting | Value |
+|---|---|
+| Type, runtime and region | Web Service, Python 3, Singapore |
+| Root directory | Leave blank for repo root |
+| Build command | `python -m pip install ./backend` |
+| Start command | `python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT"` |
+| Workers | One, no reload |
+| Health check | `/health` (no database query) |
+| PYTHON_VERSION | `3.14.4` |
+| DATABASE_URL | Secret, pooled URI from Neon Connect for the same database |
+| MCP_ALLOWED_HOSTS | `[]` for only the Render hostname, or a JSON array of extra exact authorities |
+| MCP_ALLOWED_ORIGINS | `["http://localhost:6274","http://127.0.0.1:6274","http://localhost:5173","http://127.0.0.1:5173"]` for local Inspector and a future local client |
+
+Render supplies PORT and RENDER_EXTERNAL_HOSTNAME. The exact hostname is
+added to the configured hosts. Add any trusted HTTPS origin explicitly,
+including the scheme. No forwarded header determines trust. Keep bearer
+credentials in headers. Use the Inspector proxy for browser testing.
+
+With DATABASE_URL, an idle simulator waits up to 15 minutes between
+recovery scans. A committed checkout wakes its own worker immediately.
+Active orders use ORDER_POLL_SECONDS. Another worker can remain idle until
+its next scan. Startup, tracking and cancellation still catch up by database
+time. Recovery scans can wake a suspended database. Use /ready on demand
+to check connectivity and allow time for a cold start.
+
+### Hosted smoke test after deployment
+
+Use `https://<service>.onrender.com`. Check /health and /ready for 200.
+Repeat the evaluation-token example with the HTTPS base plus /api and
+keep the token private. Check anonymous /mcp returns 401. Connect the
+official client or Inspector as above to exactly `https://<service>.onrender.com/mcp`
+without redirects. Verify eight tools, search with `{"limit":2}` and
+compare dish IDs and prices in both outputs. Check an unlisted Origin
+returns 403 and revoke the token. A reverse proxy may reject unknown hosts
+before they reach the app. Test public HTTPS and Inspector separately
+from the local SDK tests.
+
 ## Checks
+
+Tests force loopback PostgreSQL and ignore inherited and dotenv database
+URLs. Writes use disposable schemas with public excluded.
+
 
 Only integration tests need PostgreSQL. Stop the API with Ctrl+C
 and stop PostgreSQL with `docker compose stop db` when finished.
@@ -446,3 +528,7 @@ and stop PostgreSQL with `docker compose stop db` when finished.
 - MCP — Codex checked the versioned SDK documentation, implemented the
   authenticated transport and eight tools, and verified them with the
   official Python client over loopback TCP. Inspector was not run manually.
+- Hosting preparation — Codex reviewed deployment docs, added URL settings,
+  a hidden-prompt bootstrap, idle polling and public MCP text, and tested a
+  production install with the official SDK on loopback. No Neon connection,
+  Render deployment or manual Inspector session was performed.
