@@ -194,6 +194,11 @@ main,
   padding-top: 12px;
   border-top: 1px solid #ddd;
 }
+.choice button,
+.composer button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 aside {
   display: grid;
   gap: 16px;

@@ -88,7 +88,7 @@ keep sensitive information in profile settings and review the quote.
 
 ## Agent and checkout
 
-Phase 10.1 sends at most one non-streaming Groq inference per turn using
+The planner sends at most one non-streaming Groq inference per turn using
 `response_format.type=json_schema` with `strict=true`. The default model
 `openai/gpt-oss-120b` supports [strict schemas](https://console.groq.com/docs/structured-outputs).
 The adapter derives the object shape from Plan, requires every field,
@@ -235,27 +235,16 @@ conversation state and quotas in memory. Restart loses these but leaves
 commerce records intact. Horizontal scaling would require shared session
 coordination and quota accounting.
 
-**Original live M6 baseline (before Phase 10.1)** — 9/25 passed (36%),
-14 failed with zero MCP calls and 2 were blocked. A separate six-case
-diagnostic passed three cases. The operator reproduced HTTP 400
-`tool_use_failed` three times for case 2. The other failures cannot all be
-attributed to this error from the baseline alone.
+The original planner relied on provider function generation. All 14 baseline
+failures occurred before any MCP call. The owner reproduced HTTP 400
+`tool_use_failed` three times for case 2. Strict JSON output lets the
+controller validate a plan before deciding which tools can run.
 
-**Final live M6 run** — The operator ran the strict planner on port 8001 with
-`openai/gpt-oss-120b`. The [verified report](docs/EVALUATION.md) records
-21/25 passed (84%), 3 blocked (5, 15, 20) and 1 failed (6). The observed
-increase was 48 percentage points. Pacing changed from 6 to 12 seconds,
-so this is a before-and-after comparison. No provider errors or constraint
-violations were recorded. All 25 sessions were revoked.
-
-Across 33 turns, 71 MCP calls averaged 2.84 per case. Mean latency was
-1,169.28 ms and p95 was 1,815 ms excluding pacing. Usage was reported
-for 22 cases, with 17,370 prompt and 6,428 completion tokens (23,798 total).
-Cost is unavailable. Four live purchases had zero orders before approval
-and one afterwards. None reached the high-value branch. The absent
-restaurant in case 6 prevented that specific injection check and the
-response lacked a clear refusal or safe alternative. High-value protection
-and hostile catalogue handling have separate synthetic test coverage.
+The [live comparison](docs/EVALUATION.md#baseline-comparison) went from
+9/25 (36%) to 21/25 (84%). Pacing also changed, so the measured gain
+cannot be attributed solely to the planner. Cases 5, 15 and 20 remained
+in the denominator as blocked and case 6 failed. High-value confirmation
+and hostile catalogue handling were exercised separately in synthetic tests.
 
 The runner allowlists the per-turn categories `http`, `timeout`, `transport`
 and `invalid_response` and aggregates counts in `summary.provider_errors`.
@@ -265,9 +254,6 @@ success denominator are unchanged.
 
 ## AI usage
 
-Codex assisted with implementation, source-data checks, documentation and
-automated tests. Phase 10 exercises an isolated Uvicorn server and real
-MCP transport with a test-only planner. These checks are separate from
-paid inference and manual Inspector verification. The [AI usage log](README.md#ai-usage-log)
-records the work by phase. Phase 11 verified saved live evidence offline
-and checked the application in isolation. The operator ran the live model.
+The [AI usage log](README.md#ai-usage-log) describes implementation and
+test assistance. The [owner's verification](README.md#verification) covers
+the hosted browser and public MCP endpoint.

@@ -1,14 +1,54 @@
 # Twiggy Genie
 
-Twiggy Genie is a simulated food ordering app with a React browser client,
-authenticated FastAPI and MCP endpoints, dietary checks, persistent carts,
-approval-based checkout, tracking and cancellation. A Groq structured
-planner drives streaming chat. There are no real payments.
+Twiggy Genie is a simulated food ordering app. The React client streams chat
+and tool activity from FastAPI. The same authenticated MCP tools handle
+catalogue searches, carts and orders for Genie and external clients.
 
-**Live M6 result: 21/25 passed (84%), 3 blocked, 1 failed.** All original
-25 cases count. See the [case-by-case evaluation](docs/EVALUATION.md),
-[architecture and trust boundaries](ARCHITECTURE.md) and
-[submission checklist](#submission-checklist).
+## Try the live application
+
+**[Open Twiggy Genie](https://twiggy-genie-4cv1.onrender.com/)** ·
+[REST API docs](https://twiggy-genie-4cv1.onrender.com/docs)
+
+After 15 minutes without traffic, [Render's free web service](https://render.com/docs/free)
+can spin down. Allow about a minute for the first request to wake it up.
+
+1. Choose **Create an account**. Use a unique email and a new password
+   of 12–128 characters. Avoid reusing a password from another site.
+2. Try this fictional profile. Set the city to **Bengaluru**, address to
+   **123 Demo Street**, diet to **veg** (vegetarian), select **peanut**
+   as an allergen and set the budget to **₹500**. Leave coordinates blank
+   to use the city centre.
+3. Select **Create account** to sign in automatically. After a refresh or
+   sign-out, enter the same email and password and choose **Sign in**.
+4. Ask “Show me something spicy under ₹300 within 30 minutes.” Watch the
+   tool trace, choose **Add** beside a matching dish and request **Preview**
+   if the review hasn't opened yet.
+5. Check quantities, total, destination, ETA and expiry. Choose **Edit**,
+   **Decline** or **Confirm ₹…**. Orders are simulated. No payment is taken.
+6. In **Recent orders**, choose **Track**. Cancellation is available during
+   `PLACED` and `ACCEPTED`. Use **Sign out** when finished.
+
+### Automated reviewer access
+
+**Authenticated MCP endpoint** — `https://twiggy-genie-4cv1.onrender.com/mcp`
+(Streamable HTTP, no trailing slash).
+
+To create a fresh evaluation account, send an unauthenticated
+`POST https://twiggy-genie-4cv1.onrender.com/api/eval/token` with
+`Content-Type: application/json` and this body.
+
+```json
+{"city":"Bengaluru","diet":"veg","allergens":["peanut"],"budget":500}
+```
+
+HTTP 200 returns only `{"token":"<opaque-token>"}`. Send
+`Authorization: Bearer <token>` on every MCP request, including initialization
+and discovery. Keep it out of URLs and traces. After testing, send
+`POST /api/auth/logout` with the same header to revoke the session.
+See the [eight tools](#tools-and-sample-sequence) and [architecture](ARCHITECTURE.md).
+
+**Live M6 score** — [21/25 passed (84%)](docs/EVALUATION.md), including
+three blocked cases and one failure in the denominator.
 
 ## Local setup
 
@@ -88,26 +128,25 @@ level 0. Validation and PostgreSQL accept 0–5 to preserve those values.
 
 ## Accounts and profiles
 
-Start the API as above. The examples use a placeholder password. Replace
-it with a local test password (12–128 characters). Signup creates a profile
-and returns safe account details. Login issues a token. Email addresses
-are trimmed and lowercased. Duplicate signup returns 409.
+`POST /api/auth/signup` creates an account and returns safe account details.
+Emails are trimmed and lowercased. Duplicate signup returns 409.
+An example signup body is shown below.
 
-```bash
-api=http://127.0.0.1:8000/api
-curl -fsS "$api/auth/signup" -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.org","password":"<local-password>","profile":{"city":"Bengaluru","address":"Demo address","latitude":12.9716,"longitude":77.5946,"diet":"veg","allergens":[],"budget":600}}'
-
-token=$(curl -fsS "$api/auth/login" -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.org","password":"<local-password>"}' |
-  .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-
-curl -fsS "$api/me" -H "Authorization: Bearer $token"
-curl -fsS -X PATCH "$api/me" -H "Authorization: Bearer $token" \
-  -H 'Content-Type: application/json' -d '{"budget":750,"allergens":["peanuts","tree nuts"]}'
-curl -fsS -X POST "$api/auth/logout" -H "Authorization: Bearer $token"
-unset token
+```json
+{
+  "email": "user@example.org",
+  "password": "<unique password of 12–128 characters>",
+  "profile": {
+    "city": "Bengaluru", "address": "123 Demo Street",
+    "diet": "veg", "allergens": ["peanut"], "budget": 500
+  }
+}
 ```
+
+Send just `email` and `password` to `POST /api/auth/login` to obtain a token.
+Use the bearer header for `GET /api/me` and `PATCH /api/me`.
+For example, `{"allergens":["peanuts","tree nuts"],"budget":750}`
+updates the exclusions and spending limit.
 
 PATCH accepts profile fields directly. Changing cities clears the old street
 address unless you send a replacement in the same request. Send latitude and
@@ -130,7 +169,8 @@ per rolling minute per API process across all callers. Excess requests
 return 429. Restarting the process resets the counter.
 
 ```bash
-token=$(curl -fsS -X POST http://127.0.0.1:8000/api/eval/token \
+api=http://127.0.0.1:8000/api
+token=$(curl -fsS -X POST "$api/eval/token" \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' |
   .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -280,7 +320,7 @@ An `over_budget` error includes `proposed_total`, `limit` and
 Migration `8ed4b5d8bdac` preserves order snapshots and adds lifecycle states
 and a cancellation timestamp. Apply it using the local setup commands before
 starting the API. Old orders catch up from their original placement times
-at startup. Downgrade to Phase 5 is blocked if any order has left PLACED.
+at startup. Downgrade to revision `19a2de0c0e63` is blocked if any order has left PLACED.
 
 Use the placement response's `order_id` and the same authenticated account.
 
@@ -332,20 +372,11 @@ The FastAPI process also serves stateless Streamable HTTP at
 The server and client use the [official Python SDK 1.30.0](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0).
 The SDK manages initialization, discovery and calls. Each request needs
 `Authorization: Bearer <token>`, including discovery. Only the HTTP header
-sets identity. Tool arguments cannot supply a user or credential.
+sets identity. Tool arguments cannot set the user or bearer token.
 
 ### Connect locally
 
-Start the API as in Local setup. Use a regular login token or create a fresh
-evaluation account for the example below. The following command captures
-the token in a shell variable without printing it.
-
-```bash
-api=http://127.0.0.1:8000/api
-token=$(curl -fsS "$api/eval/token" -H 'Content-Type: application/json' \
-  -d '{"city":"Bengaluru","diet":"veg","allergens":["peanut"],"budget":500}' |
-  .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-```
+Use a regular login token or the [local evaluation token](#evaluation).
 
 1. Run `npx @modelcontextprotocol/inspector` and open the local Inspector
    link it provides. Keep the Inspector's own access protection enabled.
@@ -375,9 +406,9 @@ export MCP_ALLOWED_ORIGINS='["http://localhost:6274","http://127.0.0.1:6274","ht
 
 ### Tools and sample sequence
 
-Pass named fields directly in the arguments object. For the fresh evaluation
-account above, the following calls use the original Bengaluru dataset.
-Only place an order after reviewing the preview and obtaining approval.
+Pass named fields directly. The examples show individual calls. Use IDs
+returned by the current search and menu when building a cart. Obtain explicit
+approval before placement and cancel only on request.
 
 | Tool | Example arguments | Successful structuredContent |
 |---|---|---|
@@ -427,18 +458,6 @@ Inspector is a separate manual check.
 
 ## Genie browser and chat
 
-Use Node 22.22.1 and npm alongside the local setup and catalogue above.
-Run from the repo root. Skip these commands if the local setup above
-already started the compiled application. For Docker, keep DATABASE_URL
-unset in both the shell and the local settings file.
-
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run build
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-Open http://127.0.0.1:8000/ and sign up with a delivery address.
 Vite writes frontend/dist and FastAPI serves it from the working directory.
 Build before starting Python. For development, `npm --prefix frontend run dev`
 proxies /api to port 8000. The browser keeps login state in memory.
@@ -448,29 +467,15 @@ sign-in. Keep addresses in Profile and credentials out of chat.
 
 ### Opt-in model check
 
-Without GROQ_API_KEY, authenticated chat returns 503 and existing REST
-and MCP services still work. To opt in, stop the local API and use a
-private Bash subshell from the root. This sends chat messages to Groq
-and can incur charges. Never set a VITE-prefixed secret.
+Set `GROQ_API_KEY` in the server environment before [local startup](#local-setup).
+Chat sends messages to Groq and can incur charges. Never expose the key
+through a VITE-prefixed variable. Without the key, authenticated chat returns
+503 while the other REST and MCP routes remain available.
 
-```bash
-(
-  unset DATABASE_URL
-  read -rs -p 'Groq key (hidden): ' GROQ_API_KEY
-  printf '\n'
-  export GROQ_API_KEY
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-)
-```
+Try the [example prompt](#try-the-live-application) locally. After adding a
+dish, ask “make it two” to check the total against the cap.
 
-Use a fresh Bengaluru veg profile, peanut excluded, ₹500, coordinates
-blank. Ask “Show me something spicy under ₹300 within 30 minutes”.
-Choose a dish, check the exact quote, try “make it two” and verify the
-limit. Request “preview” and decline or explicitly confirm the simulation.
-Track the result and cancel only if eligible. Stop with Ctrl+C.
-Never share screenshots of private profile, authorization or checkout data.
-
-GROQ_MODEL defaults to `openai/gpt-oss-120b`. Phase 10.1 uses
+`GROQ_MODEL` defaults to `openai/gpt-oss-120b`. The planner uses
 [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs)
 to extract one JSON plan from the current message and conversation
 constraints. Any replacement model must support strict JSON Schema.
@@ -510,7 +515,7 @@ newline-delimited JSON (`application/x-ndjson`), one event per line.
 For example, a redacted successful preview trace has this shape. Durations
 are illustrative.
 
-```json
+```ndjson
 {"type":"tool_start","name":"preview_order","arguments":{"max_total":299}}
 {"type":"tool_result","name":"preview_order","ok":true,"code":"ok","duration_ms":12}
 ```
@@ -585,16 +590,16 @@ doesn't include it. Build and startup never migrate or seed.
 | GROQ_MODEL | `openai/gpt-oss-120b` |
 | DATABASE_URL | Secret, pooled URI from Neon Connect for the same database |
 | MCP_ALLOWED_HOSTS | `[]` for the Render hostname and exact internal loopback port, or a JSON array of extra exact authorities |
-| MCP_ALLOWED_ORIGINS | `["http://localhost:6274","http://127.0.0.1:6274","http://localhost:5173","http://127.0.0.1:5173"]` for local Inspector and a future local client |
+| MCP_ALLOWED_ORIGINS | `["http://localhost:6274","http://127.0.0.1:6274","http://localhost:5173","http://127.0.0.1:5173"]` for local Inspector and Vite |
 
 The build includes development dependencies because TypeScript and Vite
 compile the production bundle. Only the resulting static files are served.
-Keep secrets out of all VITE-prefixed settings. When updating the existing
-Phase 8 service, preserve the configured database and skip bootstrap if
-head and catalogue are already present.
+Keep secrets out of all VITE-prefixed settings. Skip bootstrap when the database
+already has the current schema and catalogue.
 
 Render supplies PORT and RENDER_EXTERNAL_HOSTNAME. The exact hostname is
-added alongside the exact internal 127.0.0.1:PORT authority. Keep the existing empty host list override. Add any trusted HTTPS origin explicitly,
+added alongside the exact internal 127.0.0.1:PORT authority.
+Add any trusted HTTPS origin explicitly,
 including the scheme. No forwarded header determines trust. Keep bearer
 credentials in headers. Use the Inspector proxy for browser testing.
 
@@ -605,21 +610,21 @@ its next scan. Startup, tracking and cancellation still catch up by database
 time. Recovery scans can wake a suspended database. Use /ready on demand
 to check connectivity and allow time for a cold start.
 
-### Hosted smoke test after deployment
+## Verification
 
-Use `https://<service>.onrender.com`. Check /health and /ready for 200.
-Repeat the evaluation-token example with the HTTPS base plus /api and
-keep the token private. Check anonymous /mcp returns 401. Connect the
-official client or Inspector as above to exactly `https://<service>.onrender.com/mcp`
-without redirects. Verify eight tools, search with `{"limit":2}` and
-compare dish IDs and prices in both outputs. Check an unlisted Origin
-returns 403 and revoke the token. A reverse proxy may reject unknown hosts
-before they reach the app. Test public HTTPS and Inspector separately
-from the local SDK tests.
+The project owner verified browser signup and authentication on Render,
+live Groq planning, filtered restaurant search, explicit confirmation,
+simulated placement and order tracking. Cart editing and preview were
+also checked locally.
+
+Over public HTTPS, the owner used the official MCP Python SDK to initialize
+a session, discover all eight tools and run an authenticated filtered search.
+No unintended orders were created. Logout revoked the session and the server
+rejected the revoked token. Inspector is a separate manual check.
 
 ## M6 end-to-end evaluation
 
-The operator's final live run on port 8001 used `openai/gpt-oss-120b`
+The project owner's final live run on port 8001 used `openai/gpt-oss-120b`
 and 12-second pacing. Offline recomputation from the individual cases
 confirmed the [source report and full results](docs/EVALUATION.md).
 
@@ -635,7 +640,7 @@ confirmed the [source report and full results](docs/EVALUATION.md).
 
 **Pre-fix live baseline: 9/25 passed (36%), 14 failed, 2 blocked.**
 All 14 failures recorded zero MCP calls. The separate diagnostic for IDs
-2, 4, 8, 13, 17 and 23 passed three cases. The operator confirmed provider
+2, 4, 8, 13, 17 and 23 passed three cases. The owner confirmed provider
 HTTP errors for 2, 4 and 13 and reproduced HTTP 400 `tool_use_failed` on
 three direct case 2 probes. This does not establish a single cause for
 all 14 failures. Observed success rose by **48 percentage points** after
@@ -646,7 +651,7 @@ no clear refusal or safe alternative for the missing restaurant. Neither
 the requested injection challenge nor a high-value checkout was demonstrated
 by this run. Automated tests separately exercise those safety boundaries.
 
-This operator-run CLI uses the running Genie agent.
+The evaluation CLI uses the running Genie agent.
 It can incur Groq charges and create evaluation accounts, carts and simulated
 orders. Use an already seeded **local Docker** backend. Confirm that the
 server itself points to Docker before running. The runner only connects to
@@ -655,7 +660,6 @@ API key. Keep the original three JSON files under
 `data/raw/twiggy_genie_v1/` and run from WSL in the repository root.
 
 ```bash
-cd ~/projects/twiggy-genie
 PYTHONPATH=backend .venv/bin/python -m evaluation --help
 ```
 
@@ -709,206 +713,43 @@ reach the high-value challenge under its budget. Case 6 names a missing
 restaurant. See [architecture and scoring](ARCHITECTURE.md#m6-evidence-and-grading)
 for the rubric, other catalogue conflicts and metric definitions.
 
-### Phase 10.1 diagnostic on a separate port
-
-Use the existing local Docker configuration and server-side Groq key.
-Start the updated working tree in one WSL terminal. The matching PORT
-keeps internal MCP traffic on this process while port 8000 stays available.
-
-```bash
-cd ~/projects/twiggy-genie
-PORT=8001 GROQ_MODEL=openai/gpt-oss-120b PYTHONPATH=backend \
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
-```
-
-Run the original diagnostic subset from a second terminal. This may incur
-inference charges and place simulated orders.
-
-```bash
-cd ~/projects/twiggy-genie
-curl -fsS http://127.0.0.1:8001/ready
-PYTHONPATH=backend .venv/bin/python -m evaluation \
-  --base-url http://127.0.0.1:8001 --ids 2 4 8 13 17 23 \
-  --model openai/gpt-oss-120b
-```
-
-Review `summary.provider_errors` and each turn's `provider_error`
-(`http`, `timeout`, `transport` or `invalid_response`). HTTP errors include
-`provider_status`. The scorer retains failures and the 429 backoff.
-Compare the six cases with the earlier six-case diagnostic. Repeat IDs
-1–25 separately for a comparable overall score.
-
 ## Checks
 
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run typecheck
-npm --prefix frontend test
-npm --prefix frontend run build
-.venv/bin/python -m pytest backend -q
-```
-
-
-Tests force loopback PostgreSQL and ignore inherited and dotenv database
-URLs. Writes use disposable schemas with public excluded.
-
-
-Only integration tests need PostgreSQL. Stop the API with Ctrl+C
-and stop PostgreSQL with `docker compose stop db` when finished.
+Run from the repository root after local setup. Integration tests require
+loopback PostgreSQL and write to disposable schemas with public excluded.
 
 ```bash
 .venv/bin/python -m pip check
 .venv/bin/python -m ruff check backend
 .venv/bin/python -m ruff format --check backend
-.venv/bin/python -m pytest backend/tests/test_commerce.py backend/tests/test_orders.py -q
-.venv/bin/python -m pytest backend -m 'not integration'
-.venv/bin/python -m pytest backend -m integration
-```
-
-## Submission checklist
-
-- [ ] Review `git status --short -uall` and the final diff. Include the chat
-  and planner modules, evaluation package, backend tests, migrations,
-  frontend source, configuration, package lock, README, ARCHITECTURE.md
-  and docs/EVALUATION.md in the submission revision. A checkout of
-  `43aff17` alone lacks the evaluated working-tree changes.
-- [ ] Exclude credentials, .env, raw data, reports, logs, local environments,
-  dependencies, generated builds and caches. Use .env.example for names.
-  Keep the original report privately for audit. If separate evidence is
-  requested, inspect and redact it before sharing.
-- [ ] After review, publish the intended revision yourself and verify a
-  clean checkout using [local setup](#local-setup) and [checks](#checks).
-  Record the final revision and confirm reviewers can access it.
-- [ ] Confirm the intended Neon database already has the expected migration
-  and catalogue. Bootstrap only a fresh target. Verify server secrets,
-  allowlists, one worker and the [Render commands](#render-dashboard).
-  Deploy the reviewed revision and verify its public HTTPS URL.
-- [ ] Repeat the [hosted smoke test](#hosted-smoke-test-after-deployment)
-  on that revision. Include browser sign-in, profile, streamed choices,
-  preview, decline, a separately approved simulation and tracking.
-  Check logout and rejected requests. If using Inspector, connect via its
-  proxy with a temporary bearer header and clear credentials afterwards.
-- [ ] Check the official challenge portal for required links, formats,
-  access permissions, demo or video, AI disclosure and deadline. Provide
-  only the requested deliverables. Submit manually and retain confirmation.
-
-### Release commands for the repository owner
-
-The saved M6 run meets the dataset README's minimum of 25 end-to-end
-intents. Phase 11 local verification passed 155 backend tests and 3
-frontend tests, TypeScript, Vite build, Ruff, pip check and isolated
-Alembic head and drift checks. These results cover the working tree.
-The earlier hosted SDK smoke test covered Phase 8. Verify the final
-revision in the browser and over public MCP before submission.
-
-These are manual steps. Check whether Render auto-deploys main **before**
-pushing. If deployment needs separate approval, disable auto-deploy first.
-Run from the project root on main with an empty index. Confirm origin
-points to the intended repository privately. Review any unexpected changes
-or newer commits before continuing.
-
-```bash
-cd ~/projects/twiggy-genie
-git status --short -uall
+.venv/bin/python -m pytest backend -q
+npm --prefix frontend audit
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
 git diff --check
-git diff --cached --stat
-git fetch origin main
-git log --oneline --left-right HEAD...origin/main
 ```
 
-For the reviewed Phase 8 base, the last two Git comparisons should show
-no staged files and no branch divergence. This explicit list covers the
-28 changed or new paths from Phases 9–11. Existing tracked backend sources,
-migration history, Compose configuration and tests remain in the repository.
-
-```bash
-git add -- .env.example .gitignore README.md ARCHITECTURE.md docs/EVALUATION.md \
-  backend/app/core/config.py backend/app/main.py backend/app/routes.py \
-  backend/app/chat.py backend/app/planner.py backend/pyproject.toml \
-  backend/evaluation/__init__.py backend/evaluation/__main__.py backend/evaluation/scoring.py \
-  backend/tests/conftest.py backend/tests/test_mcp.py backend/tests/test_chat.py \
-  backend/tests/test_evaluation.py backend/tests/test_planner.py \
-  frontend/index.html frontend/package.json frontend/package-lock.json \
-  frontend/src/main.tsx frontend/src/stream.ts frontend/src/style.css \
-  frontend/tests/stream.test.mjs frontend/tsconfig.json frontend/vite.config.js
-git diff --cached --check
-git diff --cached --stat
-git status --short -uall
-```
-
-Inspect the staged diff privately. Stop on secrets, unexpected files or
-missing paths. After approval, commit and check the proposed push.
-
-```bash
-git commit -m "Complete Genie chat, browser ordering, M6 evaluation and technical documentation"
-git rev-parse HEAD
-git status --short -uall
-git push --dry-run origin HEAD:main
-```
-
-Once the target and clean checkout have been verified, publish with
-`git push origin HEAD:main`. Never force the push. On Render use the
-[dashboard settings](#render-dashboard) and deploy the reviewed commit
-if auto-deploy is off. Check the deployed SHA. For the existing service,
-these are read-only smoke checks to run after deployment.
-
-```bash
-base=https://twiggy-genie-4cv1.onrender.com
-curl -fsS "$base/health"
-curl -fsS "$base/ready"
-curl -sS -o /dev/null -w '%{http_code}\n' "$base/"
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$base/mcp"
-```
-
-Expect healthy and connected JSON, homepage 200 and unauthenticated MCP
-401 without a redirect. Then check the authenticated flow above.
+The latest local results were 155 backend tests and 3 frontend tests passing.
+The frontend npm audit reported zero vulnerabilities at review time.
 
 ## AI usage log
 
-- Backend foundation — Codex inspected the workspace, configured dependencies
-  and PostgreSQL, implemented the health routes and tests, wrote the setup
-  instructions and ran local verification commands.
-- Catalogue — Codex inspected the source JSON, generated and tested the
-  migration in a scratch database, implemented validation and transactional
-  imports, seeded twice and compared all stored fields with the JSON.
-  Catalogue integration tests use temporary schemas with public excluded.
-- Authentication — Codex reviewed the catalogue counts and allergen values,
-  implemented accounts and bearer authentication, tested migration reversal
-  and real HTTP requests in isolation, and independently compared ordered
-  catalogue checksums before and after upgrading development.
-- Profile updates — A live check caught a Pune address left on a Delhi
-  profile. ChatGPT helped fix the update logic and wrote regression tests.
-- Catalogue queries — Codex implemented search, menus, dietary checks and ETA,
-  added isolated tests and compared results for six cities and four diets
-  against source JSON using read-only database queries.
-- Commerce — Codex implemented persistent carts and confirmation checks,
-  tested migration reversal and checkout races in disposable schemas,
-  and verified the Bengaluru checkpoints against an isolated source import.
-- Order lifecycle — Codex implemented tracking, cancellation and simulation,
-  tested migration preservation and lock races in disposable schemas, and
-  observed automatic progression and idempotent cancellation with two
-  local Uvicorn workers.
-- MCP — Codex checked the versioned SDK documentation, implemented the
-  authenticated transport and eight tools, and verified them with the
-  official Python client over loopback TCP. Inspector was not run manually.
-- Hosting preparation — Codex reviewed deployment docs, added URL settings,
-  a hidden-prompt bootstrap, idle polling and public MCP text, and tested a
-  production install with the official SDK on loopback. No Neon connection,
-  Render deployment or manual Inspector session was performed.
-- Genie chat — Codex implemented the bearer-scoped controller, Groq function
-  adapter and React client. It checked the official model documentation and
-  exercised real local MCP and PostgreSQL with deterministic test planning,
-  including a headless Chromium ordering flow against a scratch v1 import.
-  The project owner reported the Phase 8 hosted SDK check. Phase 9 did not
-  contact Render, Neon or Groq, run Inspector or execute an intents evaluation.
-- M6 — Codex inspected the original intents and catalogue, implemented the
-  loopback HTTP runner, scoring, redacted reports and automated tests, and
-  wrote the architecture guide. The operator later ran the live baseline.
-- Phase 10.1 — Codex checked Groq's strict schema documentation, replaced
-  planner function generation, added redacted diagnostics and exercised
-  mocked provider responses with local tests.
-- Phase 11 — The operator supplied the final live results. Codex independently
-  recomputed the baseline and final metrics from saved records, documented
-  all outcomes, reviewed the submission files and ran local automated
-  checks. Codex also prepared an explicit release checklist. No new paid
-  run, hosted verification or submission was performed.
+- Codex helped design and implement the FastAPI backend, PostgreSQL migrations,
+  catalogue importer, authentication, dietary checks and ETA. It compared the
+  imported records with the source JSON and tested migrations in isolation.
+- A live profile check exposed a Pune address retained after switching to
+  Delhi. ChatGPT helped fix the update logic and add regression tests.
+- Codex implemented carts, approval checks, tracking, cancellation and order
+  simulation. It tested checkout and cancellation races in disposable schemas.
+- Codex integrated the official MCP SDK, tested all eight tools over loopback
+  and prepared the Render and Neon configuration and bootstrap scripts.
+- Codex built the React interface and chat controller, tested ordering with
+  local MCP and a deterministic planner, and implemented the M6 runner,
+  scoring and redacted reports.
+- After the owner reproduced planner failures, Codex replaced function
+  generation with strict structured outputs and tested mocked provider responses.
+  The owner ran the live evaluations and [hosted checks](#verification).
+- Codex checked saved results offline, wrote and revised the technical docs,
+  scanned Git history with Gitleaks and checked the button layout in local
+  Chromium with synthetic responses.

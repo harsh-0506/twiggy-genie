@@ -1,9 +1,8 @@
 # M6 evaluation • Twiggy Genie
 
 **21 of 25 original cases passed (84%).** Three were blocked and one
-failed. All 25 count toward the score. The operator ran the real Genie
-agent locally with Groq. Phase 11 verified the saved evidence offline
-without making another inference or changing the scorer.
+failed. All 25 count toward the score. The project owner ran Genie locally
+with Groq. Codex checked the saved evidence offline with the original scoring rules.
 
 ## Run and provenance
 
@@ -19,11 +18,11 @@ without making another inference or changing the scorer.
 | Completion | Complete, 25 of 25 cases |
 | Checkout | `43aff1728652879d85c8c26f58349729e9f803f7` with uncommitted changes |
 
-The recorded revision is the base of a dirty working tree. It does not
-identify the full evaluated implementation. The model label is supplied
-by the operator. Raw reports and the original dataset are Git-ignored.
-This document contains the public results. Retain the original file for
-local audit and record the eventual submission revision separately.
+The run included uncommitted changes. The recorded hash identifies only
+the base revision. The chat and evaluation code was subsequently committed
+in `9cc040d`, followed by frontend dependency fixes in `1121006`.
+The model label comes from the runner arguments. Raw reports and source
+data are excluded from Git.
 
 ## Live measurements
 
@@ -153,9 +152,10 @@ synthetic fixtures, deterministic or mocked planning, a real loopback
 MCP server and disposable PostgreSQL schemas. These cover ₹2,000 versus
 ₹2,001, zero orders after the first high-value approval, duplicate requests,
 isolation, malicious catalogue text and provider failures. They contribute
-no passes to the live score. The Phase 11 local suite passed 155 backend
+no passes to the live score. The local suite passed 155 backend
 tests and 3 frontend tests. These counts are separate from the 25 cases
-required by the dataset README for M6.
+required by the dataset README for M6. The owner also ran separate
+[hosted checks](../README.md#verification).
 
 ## Reproduction
 
@@ -209,7 +209,6 @@ server uses the seeded local Docker database and has a server-only Groq key.
 If the updated server is already listening on 8001, skip the start command.
 
 ```bash
-cd ~/projects/twiggy-genie
 PORT=8001 GROQ_MODEL=openai/gpt-oss-120b PYTHONPATH=backend \
   .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
@@ -217,7 +216,6 @@ PORT=8001 GROQ_MODEL=openai/gpt-oss-120b PYTHONPATH=backend \
 In another WSL terminal, use the same origin and pacing as the measured run.
 
 ```bash
-cd ~/projects/twiggy-genie
 curl -fsS http://127.0.0.1:8001/ready
 PYTHONPATH=backend .venv/bin/python -m evaluation \
   --base-url http://127.0.0.1:8001 --interval 12 --model openai/gpt-oss-120b
