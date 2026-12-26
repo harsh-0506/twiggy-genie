@@ -224,3 +224,9 @@ __marimo__/
 
 # Local challenge dataset
 /data/raw/
+
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.test-build/
+
+/reports/

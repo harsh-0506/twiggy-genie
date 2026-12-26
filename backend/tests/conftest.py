@@ -16,7 +16,9 @@ from app.core.database import create_engine
 from app.main import app, lifespan
 
 # Explicit init values override both process variables and the root dotenv file.
-local_settings = partial(Settings, database_url=None, postgres_host="127.0.0.1")
+local_settings = partial(
+    Settings, groq_api_key=None, database_url=None, postgres_host="127.0.0.1"
+)
 
 
 @pytest.fixture(autouse=True)

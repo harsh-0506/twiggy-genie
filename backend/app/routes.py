@@ -100,8 +100,11 @@ async def evaluate(
 
 @router.post("/auth/logout", status_code=204)
 async def logout(
-    session: Session, token: Annotated[AuthToken, Depends(current_token)]
+    request: Request,
+    session: Session,
+    token: Annotated[AuthToken, Depends(current_token)],
 ) -> None:
+    request.app.state.chats.invalidate(token.user_id)
     token.revoked_at = datetime.now(UTC)
     await session.commit()
 
@@ -112,8 +115,11 @@ async def me(user: CurrentUser) -> Account:
 
 
 @router.patch("/me")
-async def patch_me(data: ProfilePatch, user: CurrentUser, session: Session) -> Account:
+async def patch_me(
+    request: Request, data: ProfilePatch, user: CurrentUser, session: Session
+) -> Account:
     auth.update_profile(user, data)
+    request.app.state.chats.invalidate(user.id)
     await session.commit()
     return Account.model_validate(user)
 

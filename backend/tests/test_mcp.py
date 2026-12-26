@@ -95,6 +95,7 @@ async def http(isolated_engine, monkeypatch):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        monkeypatch.setenv("PORT", str(sock.getsockname()[1]))
         server = uvicorn.Server(
             uvicorn.Config(
                 app, log_config=None, access_log=False, lifespan="on", ws="none"

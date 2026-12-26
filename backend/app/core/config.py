@@ -14,6 +14,9 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    groq_api_key: SecretStr | None = Field(default=None, repr=False)
+    groq_model: str = "openai/gpt-oss-120b"
+    port: int = Field(default=8000, ge=1, le=65535)
     database_url: SecretStr | None = Field(default=None, repr=False)
     postgres_user: str | None = None
     postgres_password: SecretStr | None = None
@@ -38,6 +41,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_settings(self) -> Settings:
         self.connection_url()
+        if self.render_external_hostname:
+            self.mcp_allowed_hosts = [*self.mcp_allowed_hosts, f"127.0.0.1:{self.port}"]
         if (
             self.render_external_hostname
             and self.render_external_hostname not in self.mcp_allowed_hosts

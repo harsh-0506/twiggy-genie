@@ -1,0 +1,21 @@
+{
+  "name": "twiggy-genie-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc src/stream.ts --target es2022 --module esnext --skipLibCheck --outDir .test-build && node tests/stream.test.mjs",
+    "build": "npm run typecheck && vite build"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "vite": "7.3.2",
+    "typescript": "5.9.3",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3"
+  }
+}
